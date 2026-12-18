@@ -80,7 +80,8 @@ Every call needs `Authorization: Bearer <token>`. Bodies and results are JSON; e
 | | `{"type": "key", "keys": ["ctrl", "alt", "delete"]}` | [QEMU qcodes](https://www.qemu.org/docs/master/interop/qemu-qmp-ref.html#enum-QKeyCode) |
 | `POST /vms/{id}/snapshot`, `/restore` | `{"name": "clean"}` | snapshot of disk and RAM |
 
-Status codes: 401 bad token, 404 unknown VM, 503 guest agent not ready yet, 507 host is short on RAM or disk.
+Status codes: 400 bad request body, 401 bad token, 404 unknown VM, 409 VM not running or base image not built,
+503 guest agent not ready yet, 507 host is short on RAM or disk.
 
 ## Security
 
