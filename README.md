@@ -10,10 +10,11 @@ It is one Python file plus QEMU/KVM on a Debian host, with no other dependencies
 - **No SSH needed:** commands run through the QEMU guest agent (root on Linux, SYSTEM on Windows).
 - **Headless Linux:** Debian and Ubuntu VMs have no desktop, so they boot fast and run in 1 GiB of RAM.
 - **Drives the Windows desktop:** screenshots, mouse and keyboard, so agents can test GUI apps.
+- **Headless browser in every VM:** Google Chrome on Debian and Ubuntu, Microsoft Edge on Windows.
 - **Snapshots:** save a VM (disk and RAM) and roll back to it.
 - **Isolated:** VMs get public internet only (see [Security](#security)).
 
-Guests: Debian 13 and Ubuntu 24.04 (headless, with `curl`, `git` and `python3`), and Windows Server 2022 with a desktop
+Guests: Debian 13 and Ubuntu 24.04 (headless, with Chrome, `curl`, `git` and `python3`), and Windows Server 2022 with a desktop
 (180-day evaluation). macOS is not supported, because Apple only allows macOS VMs on Apple hardware.
 
 ## Requirements
@@ -21,7 +22,7 @@ Guests: Debian 13 and Ubuntu 24.04 (headless, with `curl`, `git` and `python3`),
 - A Debian 12/13 x86_64 host with KVM (bare metal, or a VPS with nested virtualization).
 - [Tailscale](https://tailscale.com) on the host: the API listens only on the host's Tailscale address.
 - Enough room for your VMs: 1 GiB RAM per Linux VM and 4 GiB per Windows VM by default, plus disk for the base images
-  (about 1.5-2.5 GiB per Linux image, 9 GiB for Windows).
+  (about 2.5-3.5 GiB per Linux image, 9 GiB for Windows).
 
 ## Install
 
@@ -60,6 +61,10 @@ Tips for agents:
 
 - After creating a VM, poll `exec` until it stops returning 503: about 20 s on Linux, a few minutes on Windows.
 - Linux commands run with `sh -c`; Windows commands run in PowerShell.
+- Headless browser: `google-chrome --headless --no-sandbox --dump-dom https://example.com` on Linux
+  (`--no-sandbox` because `exec` runs as root), and `& "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+  --headless --dump-dom https://example.com` on Windows. Add `--remote-debugging-port=9222` to drive it with
+  Playwright or Puppeteer from inside the VM.
 - To copy a file in, send it as base64 through `exec` and decode it in the guest, in chunks for large files.
 - Take a snapshot before risky steps, then `restore` instead of starting over.
 - Delete VMs when finished. Each one holds RAM until it is stopped.
@@ -91,7 +96,11 @@ Status codes: 400 bad request body, 401 bad token, 404 unknown VM, 409 VM not ru
 The API can run anything inside every VM, so treat the token like a root password.
 
 - The API listens only on Tailscale and checks the bearer token on every call.
-- QEMU runs as the unprivileged `agentvm` user, with a seccomp sandbox and `NoNewPrivileges`.
+- QEMU runs as the unprivileged `agentvm` user with a strict seccomp sandbox: it cannot start programs, fork,
+  or gain privileges. Only the devices a VM needs are attached (`-nodefaults`).
+- If a guest still broke out of QEMU, it lands in a locked-down systemd sandbox: no capabilities, a read-only
+  host filesystem except `/var/lib/agentvm`, no home directories, only `/dev/kvm`, no new namespaces, no SUID,
+  and no writable-executable memory.
 - Each VM has its own NAT network, so VMs can't reach each other.
 - `firewall.nft` stops VMs from reaching the host itself, private and link-local ranges, cloud metadata and
   Tailscale. They only get public internet and DNS.

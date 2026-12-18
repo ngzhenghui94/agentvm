@@ -41,7 +41,8 @@ def lock(path):  # QMP and the guest agent serve one client at a time
 
 def qemu_args(os_name, d, disk, cpus, mem):
     win = os_name == "windows"
-    return ["qemu-system-x86_64", "-name", f"dv-{os.path.basename(d)}", "-machine", "q35,accel=kvm",
+    # -nodefaults: no default serial, parallel, monitor or CD-ROM devices; each device is guest-reachable attack surface
+    return ["qemu-system-x86_64", "-nodefaults", "-name", f"dv-{os.path.basename(d)}", "-machine", "q35,accel=kvm",
             "-cpu", "host,hv_relaxed,hv_vapic,hv_spinlocks=0x1fff,hv_time" if win else "host",
             "-smp", str(cpus), "-m", str(mem),
             "-drive", f"file={disk},if=none,id=d0,format=qcow2",
@@ -52,9 +53,9 @@ def qemu_args(os_name, d, disk, cpus, mem):
             "-device", "virtserialport,chardev=qga0,name=org.qemu.guest_agent.0",
             "-qmp", f"unix:{d}/qmp.sock,server=on,wait=off",
             "-device", "qemu-xhci", "-device", "usb-tablet", "-vga", "std", "-display", "none",
-            # seccomp filter against a guest that exploits QEMU. spawn=deny and elevateprivileges=deny
-            # break -daemonize; setuid is already blocked by the service's NoNewPrivileges, which VMs inherit.
-            "-sandbox", "on,obsolete=deny,resourcecontrol=deny"]
+            # seccomp filter against a guest that exploits QEMU: no exec, fork, setuid or scheduler changes.
+            # spawn=deny is why VMs are not started with -daemonize (it forks).
+            "-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny"]
 
 
 def _reply(f):
@@ -164,10 +165,22 @@ def start(vm):
         for s in ("qmp.sock", "qga.sock"):
             if os.path.exists(f"{d}/{s}"):
                 os.remove(f"{d}/{s}")
-        r = subprocess.run(qemu_args(vm["os"], d, f"{d}/disk.qcow2", vm["cpus"], vm["mem"])
-                           + ["-daemonize", "-pidfile", f"{d}/pid"], capture_output=True, timeout=60)
-        if r.returncode:
-            raise ApiError(500, r.stderr.decode(errors="replace").strip() or f"QEMU exited with code {r.returncode}")
+        with open(f"{d}/qemu.log", "wb") as log:
+            p = subprocess.Popen(qemu_args(vm["os"], d, f"{d}/disk.qcow2", vm["cpus"], vm["mem"]) + ["-pidfile", f"{d}/pid"],
+                                 stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+        for _ in range(600):  # QMP answers only once QEMU has finished starting the machine
+            if p.poll() is not None:
+                err = open(f"{d}/qemu.log", errors="replace").read().strip()
+                raise ApiError(500, err or f"QEMU exited with code {p.returncode}")
+            try:
+                qmp(d, ("query-status", {}))
+                break
+            except ApiError:
+                time.sleep(0.1)
+        else:
+            p.kill()
+            raise ApiError(500, "QEMU did not start within 60 s")
+        threading.Thread(target=p.wait, daemon=True).start()  # reap it when the VM exits
 
 
 def stop(vm):
@@ -417,6 +430,10 @@ users:
 package_update: true
 packages: [qemu-guest-agent, curl, git, python3]
 runcmd:
+  # headless browser; the same Google .deb works on Debian and Ubuntu (Ubuntu's chromium is a snap)
+  - curl -fsSLo /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+  - apt-get install -y /tmp/chrome.deb
+  - rm -f /tmp/chrome.deb
   # instances have no seed disk; without this cloud-init would stall every boot probing for one
   - touch /etc/cloud/cloud-init.disabled
 power_state:
