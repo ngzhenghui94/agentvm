@@ -2,7 +2,7 @@
 """agentvm: a small KVM hypervisor API for agent sandboxes (Linux and Windows guests).
 
   agentvm.py serve                  run the HTTP API (AGENTVM_BIND, token in AGENTVM_TOKEN_FILE)
-  agentvm.py build linux|windows    build a base image; every VM is a copy-on-write overlay of it
+  agentvm.py build debian|ubuntu|windows    build a base image; every VM is a copy-on-write overlay of it
 """
 import base64, hmac, json, os, re, secrets, shutil, socket, struct, subprocess, sys, threading, time, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -10,12 +10,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 ROOT = os.environ.get("AGENTVM_ROOT", "/var/lib/agentvm")
 BASE, VMS, CACHE = f"{ROOT}/base", f"{ROOT}/vms", f"{ROOT}/cache"
 HERE = os.path.dirname(os.path.abspath(__file__))
-DEFAULTS = {"linux": (2, 2048), "windows": (2, 4096)}  # (cpus, MiB)
+DEFAULTS = {"debian": (2, 1024), "ubuntu": (2, 1024), "windows": (2, 4096)}  # (cpus, MiB)
 RESERVE_MB = int(os.environ.get("AGENTVM_RESERVE_MB", "1024"))  # RAM kept free for the host's own services
 MIN_DISK_GB = 15
 ID_RE, SNAP_RE, QCODE_RE = re.compile(r"^[a-f0-9]{8}$"), re.compile(r"^[A-Za-z0-9_-]{1,32}$"), re.compile(r"^[a-z0-9_]{1,24}$")
 URLS = {
     "debian": "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2",
+    "ubuntu": "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img",  # 24.04 LTS, qcow2
     "windows": "https://go.microsoft.com/fwlink/p/?LinkID=2195280&clcid=0x409&culture=en-us&country=US",  # Server 2022 eval
     "virtio": "https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/stable-virtio/virtio-win.iso",
 }
@@ -194,7 +195,7 @@ def int_in(body, key, default, lo, hi):
 def create(body):
     os_name = body.get("os")
     if os_name not in DEFAULTS:
-        raise ApiError(400, "os must be 'linux' or 'windows'")
+        raise ApiError(400, "os must be 'debian', 'ubuntu' or 'windows'")
     base = f"{BASE}/{os_name}.qcow2"
     if not os.path.exists(base):
         raise ApiError(409, f"{os_name} base image not built yet (agentvm.py build {os_name})")
@@ -414,23 +415,8 @@ users:
     sudo: ALL=(ALL) NOPASSWD:ALL
     lock_passwd: true
 package_update: true
-packages: [qemu-guest-agent, xfce4, xfce4-terminal, lightdm, firefox-esr, dbus-x11, curl, git, python3]
-write_files:
-  - path: /etc/lightdm/lightdm.conf.d/50-autologin.conf
-    content: |
-      [Seat:*]
-      autologin-user=agent
-      autologin-session=xfce
-  - path: /etc/xdg/autostart/noblank.desktop
-    content: |
-      [Desktop Entry]
-      Type=Application
-      Name=noblank
-      Exec=xset s off -dpms
+packages: [qemu-guest-agent, curl, git, python3]
 runcmd:
-  # a locked screen would strand an agent
-  - apt-get purge -y light-locker xfce4-screensaver || true
-  - systemctl set-default graphical.target
   # instances have no seed disk; without this cloud-init would stall every boot probing for one
   - touch /etc/cloud/cloud-init.disabled
 power_state:
@@ -452,7 +438,7 @@ def fetch(url, name):
 
 def build(os_name):
     if os_name not in DEFAULTS:
-        sys.exit("usage: agentvm.py build linux|windows")
+        sys.exit("usage: agentvm.py build debian|ubuntu|windows")
     for p in (CACHE, BASE, VMS):
         os.makedirs(p, exist_ok=True)
     if any(v["os"] == os_name for v in all_vms()):
@@ -461,8 +447,8 @@ def build(os_name):
     shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work)
     disk = f"{work}/disk.qcow2"
-    if os_name == "linux":
-        shutil.copy(fetch(URLS["debian"], "debian-13-generic-amd64.qcow2"), disk)
+    if os_name != "windows":
+        shutil.copy(fetch(URLS[os_name], os.path.basename(URLS[os_name])), disk)
         run("qemu-img", "resize", "-q", disk, "20G")
         seed = f"{work}/seed"
         os.makedirs(seed)
