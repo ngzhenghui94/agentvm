@@ -1,6 +1,6 @@
 # agentvm
 
-Throwaway Linux and Windows VMs for AI agents, behind a small HTTP API.
+Lightweight, throwaway Linux and Windows VMs that AI agents spawn, test in and delete, behind a small HTTP API.
 
 An agent asks for a VM, runs commands in it, looks at the screen, clicks and types, and deletes it when done.
 Use it to test installers, run builds on another OS, or let an agent try risky things away from your machine.
