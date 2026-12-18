@@ -1,16 +1,16 @@
 [Unit]
-Description=deVisors agent VM API
+Description=agentvm agent VM API
 After=network-online.target tailscaled.service
 Wants=network-online.target
 
 [Service]
-User=devisors
-Group=devisors
+User=agentvm
+Group=agentvm
 SupplementaryGroups=kvm
-Environment=DEVISORS_BIND=@BIND@
+Environment=AGENTVM_BIND=@BIND@
 # "+" runs as root: VMs must never start without the egress firewall
-ExecStartPre=+/usr/sbin/nft -f /opt/devisors/firewall.nft
-ExecStart=/usr/bin/python3 /opt/devisors/devisors.py serve
+ExecStartPre=+/usr/sbin/nft -f /opt/agentvm/firewall.nft
+ExecStart=/usr/bin/python3 /opt/agentvm/agentvm.py serve
 # VMs are daemonized QEMU processes: restarting the API must not kill them
 KillMode=process
 # the Tailscale address may not exist yet at boot
@@ -20,7 +20,7 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
-ReadWritePaths=/var/lib/devisors
+ReadWritePaths=/var/lib/agentvm
 
 [Install]
 WantedBy=multi-user.target

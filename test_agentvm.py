@@ -1,4 +1,4 @@
-import devisors as dv
+import agentvm as dv
 
 
 def rejects(fn, *args):

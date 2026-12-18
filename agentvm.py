@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""deVisors: a small KVM hypervisor API for agent sandboxes (Linux and Windows guests).
+"""agentvm: a small KVM hypervisor API for agent sandboxes (Linux and Windows guests).
 
-  devisors.py serve                  run the HTTP API (DEVISORS_BIND, token in DEVISORS_TOKEN_FILE)
-  devisors.py build linux|windows    build a base image; every VM is a copy-on-write overlay of it
+  agentvm.py serve                  run the HTTP API (AGENTVM_BIND, token in AGENTVM_TOKEN_FILE)
+  agentvm.py build linux|windows    build a base image; every VM is a copy-on-write overlay of it
 """
 import base64, hmac, json, os, re, secrets, shutil, socket, struct, subprocess, sys, threading, time, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-ROOT = os.environ.get("DEVISORS_ROOT", "/var/lib/devisors")
+ROOT = os.environ.get("AGENTVM_ROOT", "/var/lib/agentvm")
 BASE, VMS, CACHE = f"{ROOT}/base", f"{ROOT}/vms", f"{ROOT}/cache"
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULTS = {"linux": (2, 2048), "windows": (2, 4096)}  # (cpus, MiB)
-RESERVE_MB = int(os.environ.get("DEVISORS_RESERVE_MB", "1024"))  # RAM kept free for the host's own services
+RESERVE_MB = int(os.environ.get("AGENTVM_RESERVE_MB", "1024"))  # RAM kept free for the host's own services
 MIN_DISK_GB = 15
 ID_RE, SNAP_RE, QCODE_RE = re.compile(r"^[a-f0-9]{8}$"), re.compile(r"^[A-Za-z0-9_-]{1,32}$"), re.compile(r"^[a-z0-9_]{1,24}$")
 URLS = {
@@ -197,7 +197,7 @@ def create(body):
         raise ApiError(400, "os must be 'linux' or 'windows'")
     base = f"{BASE}/{os_name}.qcow2"
     if not os.path.exists(base):
-        raise ApiError(409, f"{os_name} base image not built yet (devisors.py build {os_name})")
+        raise ApiError(409, f"{os_name} base image not built yet (agentvm.py build {os_name})")
     cpus = int_in(body, "cpus", DEFAULTS[os_name][0], 1, os.cpu_count())
     mem = int_in(body, "mem", DEFAULTS[os_name][1], 512, 65536)
     vm = {"id": uuid.uuid4().hex[:8], "os": os_name, "cpus": cpus, "mem": mem, "created": int(time.time())}
@@ -393,14 +393,14 @@ class Handler(BaseHTTPRequestHandler):
 
 def serve():
     global TOKEN
-    TOKEN = open(os.environ.get("DEVISORS_TOKEN_FILE", "/etc/devisors/token")).read().strip()
+    TOKEN = open(os.environ.get("AGENTVM_TOKEN_FILE", "/etc/agentvm/token")).read().strip()
     if len(TOKEN) < 32:
         sys.exit("token file must hold at least 32 characters")
-    host, port = os.environ.get("DEVISORS_BIND", "127.0.0.1:8730").rsplit(":", 1)
+    host, port = os.environ.get("AGENTVM_BIND", "127.0.0.1:8730").rsplit(":", 1)
     os.makedirs(VMS, exist_ok=True)
     srv = ThreadingHTTPServer((host, int(port)), Handler)
     srv.daemon_threads = True
-    print(f"deVisors listening on {host}:{port}", flush=True)
+    print(f"agentvm listening on {host}:{port}", flush=True)
     srv.serve_forever()
 
 
@@ -452,7 +452,7 @@ def fetch(url, name):
 
 def build(os_name):
     if os_name not in DEFAULTS:
-        sys.exit("usage: devisors.py build linux|windows")
+        sys.exit("usage: agentvm.py build linux|windows")
     for p in (CACHE, BASE, VMS):
         os.makedirs(p, exist_ok=True)
     if any(v["os"] == os_name for v in all_vms()):
@@ -467,7 +467,7 @@ def build(os_name):
         seed = f"{work}/seed"
         os.makedirs(seed)
         open(f"{seed}/user-data", "w").write(LINUX_USER_DATA)
-        open(f"{seed}/meta-data", "w").write("instance-id: devisors-base\nlocal-hostname: devisors\n")
+        open(f"{seed}/meta-data", "w").write("instance-id: agentvm-base\nlocal-hostname: agentvm\n")
         run("xorriso", "-as", "mkisofs", "-quiet", "-J", "-r", "-V", "cidata", "-o", f"{work}/seed.iso", seed)
         cds = [f"{work}/seed.iso"]
     else:

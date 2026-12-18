@@ -1,4 +1,4 @@
-# deVisors
+# agentvm
 
 A small KVM hypervisor for AI agents. It runs Linux (Debian 13 + Xfce) and Windows (Server 2022 eval) VMs on one
 Debian host. Agents get an HTTP API to create VMs, run commands, see the screen, click and type, and take snapshots.
@@ -8,9 +8,9 @@ Debian host. Agents get an HTTP API to create VMs, run commands, see the screen,
 - Each VM has its own NAT network with outbound internet; VMs can't reach each other.
 - `firewall.nft` (loaded by the service) blocks VMs from the host itself, private and link-local
   ranges, cloud metadata, Tailscale and the VPN. Only public internet and DNS get through.
-- QEMU runs as the unprivileged `devisors` user with a seccomp sandbox and `NoNewPrivileges`.
-- The API listens on Tailscale only and needs a bearer token (`/etc/devisors/token` on the host).
-- It refuses to start a VM if the host would drop under 1 GiB free RAM (`DEVISORS_RESERVE_MB`)
+- QEMU runs as the unprivileged `agentvm` user with a seccomp sandbox and `NoNewPrivileges`.
+- The API listens on Tailscale only and needs a bearer token (`/etc/agentvm/token` on the host).
+- It refuses to start a VM if the host would drop under 1 GiB free RAM (`AGENTVM_RESERVE_MB`)
   or has under 15 GiB free disk.
 
 macOS is not supported: Apple licenses macOS VMs only on Apple hardware.
@@ -19,12 +19,12 @@ macOS is not supported: Apple licenses macOS VMs only on Apple hardware.
 
 ```sh
 sh install.sh                                   # packages, user, token, systemd service
-sudo -u devisors python3 /opt/devisors/devisors.py build linux     # ~5 min
-sudo -u devisors python3 /opt/devisors/devisors.py build windows   # ~30-60 min, downloads ~6 GB
+sudo -u agentvm python3 /opt/agentvm/agentvm.py build linux     # ~5 min
+sudo -u agentvm python3 /opt/agentvm/agentvm.py build windows   # ~30-60 min, downloads ~6 GB
 ```
 
 Rebuilding a base image needs its VMs deleted first. The Windows Administrator password is in
-`/var/lib/devisors/base/windows.password`. The Server 2022 evaluation runs for 180 days; because VMs are reset from the base, rebuild before then.
+`/var/lib/agentvm/base/windows.password`. The Server 2022 evaluation runs for 180 days; because VMs are reset from the base, rebuild before then.
 
 ## API
 
@@ -48,10 +48,10 @@ Rebuilding a base image needs its VMs deleted first. The Windows Administrator p
 The guest agent needs about 30 s after boot (longer on Windows); until then `exec` returns 503.
 
 ```sh
-T=$(cat /etc/devisors/token); API=http://100.121.183.83:8730
+T=$(cat /etc/agentvm/token); API=http://100.121.183.83:8730
 curl -H "Authorization: Bearer $T" -d '{"os":"linux"}' $API/vms
 curl -H "Authorization: Bearer $T" -d '{"cmd":"uname -a"}' $API/vms/<id>/exec
 curl -H "Authorization: Bearer $T" $API/vms/<id>/screen > screen.png
 ```
 
-`python3 test_devisors.py` runs the self-checks.
+`python3 test_agentvm.py` runs the self-checks.

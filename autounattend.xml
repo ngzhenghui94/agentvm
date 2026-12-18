@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Unattended Windows Server 2022 eval install for the deVisors base image. @PASSWORD@ is filled in at build time. -->
+<!-- Unattended Windows Server 2022 eval install for the agentvm base image. @PASSWORD@ is filled in at build time. -->
 <unattend xmlns="urn:schemas-microsoft-com:unattend" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
   <settings pass="windowsPE">
     <component name="Microsoft-Windows-International-Core-WinPE" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
@@ -32,13 +32,13 @@
       <UserData>
         <AcceptEula>true</AcceptEula>
         <FullName>agent</FullName>
-        <Organization>deVisors</Organization>
+        <Organization>agentvm</Organization>
       </UserData>
     </component>
   </settings>
   <settings pass="specialize">
     <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
-      <ComputerName>DEVISORS</ComputerName>
+      <ComputerName>AGENTVM</ComputerName>
       <TimeZone>UTC</TimeZone>
     </component>
     <component name="Microsoft-Windows-ServerManager-SvrMgrNc" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
