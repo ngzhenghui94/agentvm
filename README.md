@@ -4,7 +4,7 @@ Lightweight, throwaway Linux and Windows VMs that AI agents spawn, test in and d
 
 An agent asks for a VM, runs commands in it, looks at the screen, clicks and types, and deletes it when done.
 Use it to test installers, run builds on another OS, or let an agent try risky things away from your machine.
-It is one Python file plus QEMU/KVM on a Debian host, with no other dependencies.
+It uses Python's standard library, QEMU/KVM and systemd on a Debian host.
 
 - **Fast and cheap:** every VM is a copy-on-write copy of a base image, so a new one is ready in seconds and uses little disk.
 - **No SSH needed:** commands run through the QEMU guest agent (root on Linux, SYSTEM on Windows).
@@ -19,10 +19,12 @@ Guests: Debian 13 and Ubuntu 24.04 (headless, with Chrome, `curl`, `git` and `py
 
 ## Requirements
 
-- A Debian 12/13 x86_64 host with KVM (bare metal, or a VPS with nested virtualization).
+- A Debian 12/13 x86_64 host with KVM, systemd, cgroup v2 memory control and loop devices.
 - [Tailscale](https://tailscale.com) on the host: the API listens only on the host's Tailscale address.
-- Enough room for your VMs: 1 GiB RAM per Linux VM and 4 GiB per Windows VM by default, plus disk for the base images
-  (about 2.5-3.5 GiB per Linux image, 9 GiB for Windows).
+- 1 GiB RAM per Linux VM or 4 GiB per Windows VM by default, plus QEMU overhead and host memory.
+- 55 GiB free on `/var/lib` for the default install. The installer preallocates a 40 GiB ext4 pool for all
+  images, downloads, builds, snapshots and VM disks. It leaves at least 15 GiB outside the pool at install time.
+  Set `AGENTVM_POOL_GB` before the first install to choose a different size. Reinstalling won't resize it.
 
 ## Install
 
@@ -38,8 +40,19 @@ sudo -u agentvm python3 /opt/agentvm/agentvm.py build windows  # optional; ~30-6
 
 `install.sh` prints the API address. The API token is in `/etc/agentvm/token`. Run `install.sh` again to update.
 
+### Upgrading from storage without a quota
+
+Schedule downtime. Finish builds, shut down the guests, stop `agentvm.service` and confirm no old QEMU
+processes are running. **Do not move a live VM's disk.** Back up `/var/lib/agentvm` and move the unmounted
+directory aside on the same filesystem. The installer refuses to hide existing files under a new mount.
+Keep clients disconnected, run `sh install.sh`, stop the API, and copy `base`, `cache` and `vms` into the
+mounted pool with `cp -a` as root. Preserve ownership. Start the API, start the saved VMs and verify them
+before retiring the backup. Size the pool for the existing data plus growth and temporary build files.
+
+### Images
+
 - The Windows Administrator password is in `/var/lib/agentvm/base/windows.password`.
-- To rebuild a base image, delete the VMs that use it first.
+- To rebuild a base image, delete the VMs that use it first. Creation returns 409 while that OS is rebuilding.
 - The Windows evaluation expires after 180 days. VMs are made from the base image, so rebuild the base before then.
 
 ## Using it from an agent
@@ -88,23 +101,28 @@ Every call needs `Authorization: Bearer <token>`. Bodies and results are JSON; e
 | | `{"type": "key", "keys": ["ctrl", "alt", "delete"]}` | [QEMU qcodes](https://www.qemu.org/docs/master/interop/qemu-qmp-ref.html#enum-QKeyCode) |
 | `POST /vms/{id}/snapshot`, `/restore` | `{"name": "clean"}` | snapshot of disk and RAM |
 
-Status codes: 400 bad request body, 401 bad token, 404 unknown VM, 409 VM not running or base image not built,
-503 guest agent not ready yet, 507 host is short on RAM or disk.
+Status codes: 400 bad request, 401 bad token, 404 unknown VM, 408 request timeout, 409 VM stopped or image unavailable,
+413 body over 1 MiB, 503 busy or guest not ready, 507 insufficient RAM or pool space.
+Use one request per connection. Send headers and a fixed-length body within 10 seconds. The API handles up
+to 16 connections at once. Long-running commands have their own timeout.
 
 ## Security
 
 The API can run anything inside every VM, so treat the token like a root password.
 
 - The API listens only on Tailscale and checks the bearer token on every call.
-- QEMU runs as the unprivileged `agentvm` user with a strict seccomp sandbox: it cannot start programs, fork,
-  or gain privileges. Only the devices a VM needs are attached (`-nodefaults`).
-- If a guest still broke out of QEMU, it lands in a locked-down systemd sandbox: no capabilities, a read-only
-  host filesystem except `/var/lib/agentvm`, no home directories, only `/dev/kvm`, no new namespaces, no SUID,
-  and no writable-executable memory.
+- Each VM and image build runs QEMU as a separate temporary user in a restricted filesystem. Its disk and
+  control directory are writable, its base is read-only, and the API token and other VM directories are absent.
+  Guests are separate systemd units, so restarting the API doesn't restart them.
+- QEMU uses seccomp, no capabilities and a minimal device set. Keep the host kernel and QEMU patched.
+  These controls reduce risk; they do not guarantee protection against a hypervisor or kernel vulnerability.
 - Each VM has its own NAT network, so VMs can't reach each other.
 - `firewall.nft` stops VMs from reaching the host itself, private and link-local ranges, cloud metadata and
   Tailscale. They only get public internet and DNS.
-- A VM won't start if the host would drop below 1 GiB free RAM or 15 GiB free disk.
+- Starts are serialized until QEMU has allocated the requested memory. The kernel caps all guest QEMU
+  processes together at host RAM minus the reserve, with swap disabled for that group. Other host services
+  still need their own headroom. New starts require 1 GiB free inside the pool. The pool is a shared quota:
+  one guest can fill it and disrupt other guests, but the pool cannot grow into the host's remaining space.
 
 ## Settings
 
@@ -114,8 +132,7 @@ Environment variables for the service (set in `agentvm.service`):
 |---|---|---|
 | `AGENTVM_BIND` | set by `install.sh` | address and port to listen on |
 | `AGENTVM_TOKEN_FILE` | `/etc/agentvm/token` | bearer token file |
-| `AGENTVM_ROOT` | `/var/lib/agentvm` | base images, VMs and cache |
-| `AGENTVM_RESERVE_MB` | `1024` | RAM always left free for the host |
+| `AGENTVM_RESERVE_MB` | `1024` | host RAM reserve; pass to `install.sh` to set the API check and the systemd slice limit together |
 
 ## Development
 

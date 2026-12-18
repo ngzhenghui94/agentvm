@@ -1,0 +1,8 @@
+[Unit]
+Description=agentvm fixed-size storage pool
+
+[Mount]
+What=/var/lib/agentvm.ext4
+Where=/var/lib/agentvm
+Type=ext4
+Options=loop,nodev,nosuid,noexec,nodiscard

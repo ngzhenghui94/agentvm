@@ -1,0 +1,45 @@
+[Unit]
+Description=agentvm guest %i
+Requires=agentvm-firewall.service var-lib-agentvm.mount
+After=agentvm-firewall.service var-lib-agentvm.mount
+
+[Service]
+Type=exec
+ExitType=cgroup
+Slice=agentvm.slice
+DynamicUser=yes
+User=av-%i
+Group=agentvm-guest
+SupplementaryGroups=kvm
+UMask=0007
+RootDirectory=/opt/agentvm/jail
+MountAPIVFS=yes
+BindReadOnlyPaths=/usr /opt/agentvm/agentvm.py /etc/resolv.conf:/etc/resolv.conf
+BindReadOnlyPaths=/var/lib/agentvm/vms/%i:/vm /var/lib/agentvm/vms/%i/base:/var/lib/agentvm/base
+BindPaths=/var/lib/agentvm/vms/%i/disk.qcow2:/vm/disk.qcow2 /var/lib/agentvm/vms/%i/io:/vm/io
+PrivateDevices=yes
+BindPaths=/dev/kvm
+DeviceAllow=/dev/kvm rw
+ExecStart=/usr/bin/python3 -I /opt/agentvm/agentvm.py guest
+TimeoutStopSec=10
+KillMode=control-group
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateIPC=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LimitCORE=0

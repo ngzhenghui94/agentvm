@@ -1,12 +1,12 @@
 #!/usr/sbin/nft -f
-# QEMU user networking makes guest connections as the host's agentvm user, so without this
+# QEMU has a different UID per VM but shares the guest group for network filtering. Without this
 # a VM can reach the host's loopback services, the cloud metadata service, Tailscale and the VPN.
 # Replaces only this table; other host rules are untouched.
 destroy table inet agentvm
 table inet agentvm {
 	chain output {
 		type filter hook output priority filter; policy accept;
-		meta skuid != "agentvm" accept
+		meta skgid != "agentvm-guest" accept
 		ct state != new accept  # replies, e.g. the API answering a Tailscale client
 		ip daddr { 127.0.0.53, 127.0.0.54 } meta l4proto { tcp, udp } th dport 53 accept  # guest DNS goes through the host's resolver
 		fib daddr type local counter reject  # every address of this host

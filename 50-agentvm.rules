@@ -1,0 +1,8 @@
+// Never grant general systemd access or allow arbitrary instance paths.
+polkit.addRule(function(action, subject) {
+    if (subject.user === 'agentvm' && action.id === 'org.freedesktop.systemd1.manage-units' &&
+        /^(start|stop)$/.test(action.lookup('verb')) &&
+        /^agentvm-guest@([a-f0-9]{8}|build-(debian|ubuntu|windows))\.service$/.test(action.lookup('unit'))) {
+        return polkit.Result.YES;
+    }
+});

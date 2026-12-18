@@ -1,22 +1,19 @@
 [Unit]
 Description=agentvm agent VM API
-After=network-online.target tailscaled.service
+Requires=var-lib-agentvm.mount agentvm-firewall.service
+After=network-online.target tailscaled.service var-lib-agentvm.mount agentvm-firewall.service
 Wants=network-online.target
 
 [Service]
 User=agentvm
 Group=agentvm
-SupplementaryGroups=kvm
+SupplementaryGroups=agentvm-guest
 Environment=AGENTVM_BIND=@BIND@
-# "+" runs as root: VMs must never start without the egress firewall
-ExecStartPre=+/usr/sbin/nft -f /opt/agentvm/firewall.nft
+Environment=AGENTVM_RESERVE_MB=@RESERVE@
 ExecStart=/usr/bin/python3 /opt/agentvm/agentvm.py serve
-# VMs are daemonized QEMU processes: restarting the API must not kill them
-KillMode=process
 # the Tailscale address may not exist yet at boot
 Restart=always
 RestartSec=5
-# Contain a guest that breaks out of QEMU: it lands as this unprivileged user, in this sandbox.
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 ProtectSystem=strict
@@ -24,8 +21,7 @@ ProtectHome=yes
 PrivateTmp=yes
 PrivateIPC=yes
 ReadWritePaths=/var/lib/agentvm
-DevicePolicy=closed
-DeviceAllow=/dev/kvm rw
+PrivateDevices=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes
