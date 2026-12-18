@@ -1,34 +1,69 @@
 # agentvm
 
-A small KVM hypervisor for AI agents. It runs Linux (Debian 13 + Xfce) and Windows (Server 2022 eval) VMs on one
-Debian host. Agents get an HTTP API to create VMs, run commands, see the screen, click and type, and take snapshots.
+Throwaway Linux and Windows VMs for AI agents, behind a small HTTP API.
 
-- Each VM is a copy-on-write overlay of a base image, so creating one is instant and uses little disk.
-- Commands run through the QEMU guest agent (root on Linux, SYSTEM on Windows); no SSH and no inbound ports.
-- Each VM has its own NAT network with outbound internet; VMs can't reach each other.
-- `firewall.nft` (loaded by the service) blocks VMs from the host itself, private and link-local
-  ranges, cloud metadata, Tailscale and the VPN. Only public internet and DNS get through.
-- QEMU runs as the unprivileged `agentvm` user with a seccomp sandbox and `NoNewPrivileges`.
-- The API listens on Tailscale only and needs a bearer token (`/etc/agentvm/token` on the host).
-- It refuses to start a VM if the host would drop under 1 GiB free RAM (`AGENTVM_RESERVE_MB`)
-  or has under 15 GiB free disk.
+An agent asks for a VM, runs commands in it, looks at the screen, clicks and types, and deletes it when done.
+Use it to test installers, run builds on another OS, or let an agent try risky things away from your machine.
+It is one Python file plus QEMU/KVM on a Debian host, with no other dependencies.
 
-macOS is not supported: Apple licenses macOS VMs only on Apple hardware.
+- **Fast and cheap:** every VM is a copy-on-write copy of a base image, so a new one is ready in seconds and uses little disk.
+- **No SSH needed:** commands run through the QEMU guest agent (root on Linux, SYSTEM on Windows).
+- **Sees and drives the desktop:** screenshots, mouse and keyboard, so agents can test GUI apps.
+- **Snapshots:** save a VM (disk and RAM) and roll back to it.
+- **Isolated:** VMs get public internet only (see [Security](#security)).
 
-## Install (on the host, as root)
+Guests: Debian 13 with Xfce, and Windows Server 2022 (180-day evaluation). macOS is not supported, because Apple
+only allows macOS VMs on Apple hardware.
+
+## Requirements
+
+- A Debian 12/13 x86_64 host with KVM (bare metal, or a VPS with nested virtualization).
+- [Tailscale](https://tailscale.com) on the host: the API listens only on the host's Tailscale address.
+- Enough room for your VMs: about 2-4 GiB RAM each, plus 20 GiB disk for the base images.
+
+## Install
+
+On the host, as root:
 
 ```sh
-sh install.sh                                   # packages, user, token, systemd service
-sudo -u agentvm python3 /opt/agentvm/agentvm.py build linux     # ~5 min
-sudo -u agentvm python3 /opt/agentvm/agentvm.py build windows   # ~30-60 min, downloads ~6 GB
+git clone https://github.com/ngzhenghui94/agentvm && cd agentvm
+sh install.sh                                                  # packages, user, token, systemd service
+sudo -u agentvm python3 /opt/agentvm/agentvm.py build linux    # ~5 min
+sudo -u agentvm python3 /opt/agentvm/agentvm.py build windows  # optional; ~30-60 min, downloads ~6 GB
 ```
 
-Rebuilding a base image needs its VMs deleted first. The Windows Administrator password is in
-`/var/lib/agentvm/base/windows.password`. The Server 2022 evaluation runs for 180 days; because VMs are reset from the base, rebuild before then.
+`install.sh` prints the API address. The API token is in `/etc/agentvm/token`. Run `install.sh` again to update.
+
+- The Windows Administrator password is in `/var/lib/agentvm/base/windows.password`.
+- To rebuild a base image, delete the VMs that use it first.
+- The Windows evaluation expires after 180 days. VMs are made from the base image, so rebuild the base before then.
+
+## Using it from an agent
+
+Give your agent the API address and token, plus this section. A typical session:
+
+```sh
+API=http://<host-tailscale-ip>:8730
+AUTH="Authorization: Bearer <token>"
+
+curl -H "$AUTH" -d '{"os":"linux"}' $API/vms                      # -> {"id": "1a2b3c4d", ...}
+curl -H "$AUTH" -d '{"cmd":"uname -a"}' $API/vms/1a2b3c4d/exec    # 503 until the guest agent is up; retry
+curl -H "$AUTH" -d '{"name":"clean"}' $API/vms/1a2b3c4d/snapshot  # save a known-good state
+curl -H "$AUTH" $API/vms/1a2b3c4d/screen > screen.png              # look at the desktop
+curl -H "$AUTH" -X DELETE $API/vms/1a2b3c4d                        # always clean up
+```
+
+Tips for agents:
+
+- After creating a VM, poll `exec` until it stops returning 503: about 30 s on Linux, a few minutes on Windows.
+- Linux commands run with `sh -c`; Windows commands run in PowerShell.
+- To copy a file in, send it as base64 through `exec` and decode it in the guest, in chunks for large files.
+- Take a snapshot before risky steps, then `restore` instead of starting over.
+- Delete VMs when finished. Each one holds RAM until it is stopped.
 
 ## API
 
-`http://<tailscale-ip>:8730`, header `Authorization: Bearer <token>`.
+Every call needs `Authorization: Bearer <token>`. Bodies and results are JSON; errors are `{"error": "..."}`.
 
 | Call | Body | Result |
 |---|---|---|
@@ -37,21 +72,42 @@ Rebuilding a base image needs its VMs deleted first. The Windows Administrator p
 | `GET /vms/{id}` | | one VM |
 | `DELETE /vms/{id}` | | stops it and deletes its disk |
 | `POST /vms/{id}/start`, `/stop` | | |
-| `POST /vms/{id}/exec` | `{"cmd": "...", "timeout"?: 60}` | `{exit, stdout, stderr}`. Linux runs `sh -c`, Windows runs PowerShell |
-| `GET /vms/{id}/screen` | | PNG |
+| `POST /vms/{id}/exec` | `{"cmd": "...", "timeout"?: 60}` | `{exit, stdout, stderr}` |
+| `GET /vms/{id}/screen` | | PNG screenshot |
 | `POST /vms/{id}/input` | `{"type": "click", "x", "y", "button"?: "left", "count"?: 1}` | buttons: left, right, middle, wheel-up, wheel-down |
 | | `{"type": "move", "x", "y"}` | |
-| | `{"type": "type", "text": "hello\n"}` | US-keyboard ASCII |
-| | `{"type": "key", "keys": ["ctrl", "alt", "delete"]}` | QEMU qcodes |
-| `POST /vms/{id}/snapshot`, `/restore` | `{"name": "clean"}` | full snapshot of disk and RAM |
+| | `{"type": "type", "text": "hello\n"}` | US-keyboard ASCII only |
+| | `{"type": "key", "keys": ["ctrl", "alt", "delete"]}` | [QEMU qcodes](https://www.qemu.org/docs/master/interop/qemu-qmp-ref.html#enum-QKeyCode) |
+| `POST /vms/{id}/snapshot`, `/restore` | `{"name": "clean"}` | snapshot of disk and RAM |
 
-The guest agent needs about 30 s after boot (longer on Windows); until then `exec` returns 503.
+Status codes: 401 bad token, 404 unknown VM, 503 guest agent not ready yet, 507 host is short on RAM or disk.
 
-```sh
-T=$(cat /etc/agentvm/token); API=http://100.121.183.83:8730
-curl -H "Authorization: Bearer $T" -d '{"os":"linux"}' $API/vms
-curl -H "Authorization: Bearer $T" -d '{"cmd":"uname -a"}' $API/vms/<id>/exec
-curl -H "Authorization: Bearer $T" $API/vms/<id>/screen > screen.png
-```
+## Security
+
+The API can run anything inside every VM, so treat the token like a root password.
+
+- The API listens only on Tailscale and checks the bearer token on every call.
+- QEMU runs as the unprivileged `agentvm` user, with a seccomp sandbox and `NoNewPrivileges`.
+- Each VM has its own NAT network, so VMs can't reach each other.
+- `firewall.nft` stops VMs from reaching the host itself, private and link-local ranges, cloud metadata and
+  Tailscale. They only get public internet and DNS.
+- A VM won't start if the host would drop below 1 GiB free RAM or 15 GiB free disk.
+
+## Settings
+
+Environment variables for the service (set in `agentvm.service`):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `AGENTVM_BIND` | set by `install.sh` | address and port to listen on |
+| `AGENTVM_TOKEN_FILE` | `/etc/agentvm/token` | bearer token file |
+| `AGENTVM_ROOT` | `/var/lib/agentvm` | base images, VMs and cache |
+| `AGENTVM_RESERVE_MB` | `1024` | RAM always left free for the host |
+
+## Development
 
 `python3 test_agentvm.py` runs the self-checks.
+
+## License
+
+MIT
